@@ -91,7 +91,7 @@ otherwise disables.
 | `/etc/smtp2go/status.json` | Status for the panel pages. Holds no secrets. |
 | `/etc/exim.routers.pre.conf` | `smtp2go_route`: remote recipients, sender domain in the list, not forwarded. |
 | `/etc/exim.transports.pre.conf` | `smtp2go_relay`: SMTP with required TLS and login, DKIM included. |
-| `/etc/exim.authenticators.post.conf` | `smtp2go_login`: the SMTP login (0600, hidden from `exim -bP`). |
+| `/etc/exim.authenticators.post.conf` | `smtp2go_login`: the SMTP login (0640 root:mail, hidden from `exim -bP`). Exim reads it as user mail, so it cannot be 0600. |
 | `/etc/cron.d/smtp2go` | Runs `sync` every 15 minutes. |
 
 The plugin only touches Exim files whose first line is its own marker, or

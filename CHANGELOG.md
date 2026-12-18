@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2 — 2026-12-18
+
+- Fix: `smarthost` failed with "failed to open included configuration file
+  /etc/exim.authenticators.post.conf", because the file was 0600 and Exim
+  reads it as user mail. It is now 0640 with group mail (0644 if that group
+  cannot be set).
+
 ## 1.1 — 2026-12-18
 
 - Mail from a subdomain of a verified domain goes through SMTP2GO too, such

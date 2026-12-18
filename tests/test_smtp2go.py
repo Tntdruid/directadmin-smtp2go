@@ -166,7 +166,10 @@ class Smtp2goTest(unittest.TestCase):
         # $ escaped for expansion, : doubled for the list.
         self.assertIn(r"hide client_send = : relay-user : pa\$\$::word", auth)
         if os.name != "nt":
-            self.assertEqual((self.root / "etc/exim.authenticators.post.conf").stat().st_mode & 0o777, 0o600)
+            # Exim must be able to read it after giving up root: 0640 with
+            # group mail, or 0644 where that group cannot be set. Never 0600.
+            mode = (self.root / "etc/exim.authenticators.post.conf").stat().st_mode & 0o777
+            self.assertIn(mode, (0o640, 0o644))
         self.assertEqual(self.calls(), ["exim -bV", "systemctl restart exim"])
         self.assertTrue(self.status()["smarthost"])
         self.assertNotIn("relay-user", self.read("etc/smtp2go/status.json"))

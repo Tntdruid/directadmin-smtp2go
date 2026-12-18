@@ -43,6 +43,7 @@ const EXIM_FILES = [
     'transport' => ROOT . '/etc/exim.transports.pre.conf',
     'authenticator' => ROOT . '/etc/exim.authenticators.post.conf',
 ];
+const EXIM_GROUP = 'mail'; // DirectAdmin runs Exim as mail:mail
 const MARKER = '# Managed by the DirectAdmin smtp2go plugin. Changes are overwritten.';
 const VERIFY_INTERVAL = 3600; // seconds between checks of a domain that is not verified yet
 
@@ -515,7 +516,8 @@ function exim_files(array $settings): array
             .include_if_exists /etc/exim.dkim.conf
 
             EXIM],
-        'authenticator' => [0600, <<<EXIM
+        // Exim reads its configuration as its own user too, so not 0600.
+        'authenticator' => [0640, <<<EXIM
             $MARKER
             smtp2go_login:
               driver = plaintext
@@ -524,6 +526,19 @@ function exim_files(array $settings): array
 
             EXIM],
     ];
+}
+
+/**
+ * A file that is not world-readable (0640) goes to Exim's group, so Exim can
+ * still read it after giving up root. Without that group it becomes 0644,
+ * as DirectAdmin's own smarthost guide has it.
+ */
+function write_exim_file(string $file, string $content, int $mode): void
+{
+    write_file($file, $content, $mode);
+    if (($mode & 0004) === 0 && !@chgrp($file, EXIM_GROUP)) {
+        chmod($file, $mode | 0044);
+    }
 }
 
 function ours(string $file): bool
@@ -605,7 +620,7 @@ function apply_exim(array $wanted): bool
             if ($file === null) {
                 @unlink(EXIM_FILES[$part]);
             } else {
-                write_file(EXIM_FILES[$part], $file[1], $file[0]);
+                write_exim_file(EXIM_FILES[$part], $file[1], $file[0]);
             }
         }
     };
