@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1 — 2026-12-18
+
+- Mail from a subdomain of a verified domain goes through SMTP2GO too, such
+  as system mail from the server's hostname (`root@host.example.com` when
+  `example.com` is verified). `SUBDOMAINS=no` in `/etc/smtp2go/smtp2go.conf`
+  turns this off. Takes effect at the next `sync`; Exim needs
+  `scripts/smtp2go smarthost` once to switch to the new lookup.
+
 ## 1.0 — 2026-12-18
 
 - First release.

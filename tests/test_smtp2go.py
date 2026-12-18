@@ -42,6 +42,7 @@ SMTP_HOST=mail.smtp2go.com
 SMTP_PORT=2525
 API_KEY=test-key
 AUTO_DOMAINS={auto}
+SUBDOMAINS=yes
 """
 
 
@@ -125,6 +126,11 @@ class Smtp2goTest(unittest.TestCase):
         # Leaves out the request that checks the fake server is up.
         return [line for line in (self.read("api.log") or "").splitlines() if line != "/"]
 
+    def senders(self):
+        """Domains in the list Exim reads, without the "*." subdomain lines."""
+        text = self.read("etc/smtp2go/domains") or ""
+        return [line for line in text.splitlines() if not line.startswith("*.")]
+
     def calls(self):
         return (self.read("calls") or "").splitlines()
 
@@ -154,7 +160,7 @@ class Smtp2goTest(unittest.TestCase):
         self.assertIn("domains = ! +local_domains", router)
         self.assertIn("{eq{$domain}{$original_domain}}", router)
         self.assertIn(f"{{exists{{{domains_file}}}}}", router)
-        self.assertIn(f"lsearch{{{domains_file}}}{{yes}}", router)
+        self.assertIn(f"partial-lsearch{{{domains_file}}}{{yes}}", router)
         self.assertIn("port = 2525", transport)
         self.assertIn(".include_if_exists /etc/exim.dkim.conf", transport)
         # $ escaped for expansion, : doubled for the list.
@@ -271,7 +277,7 @@ class Smtp2goTest(unittest.TestCase):
         self.assertRegex(zone, r"(?m)^em\w+\t14400\tIN\tCNAME\treturn\.smtp2go\.net\.$")
         self.assertRegex(zone, r"(?m)^s\w+\._domainkey\t14400\tIN\tCNAME\tdkim\.smtp2go\.net\.$")
         self.assertIn("directadmin taskq --run action=named&value=reload", self.calls())
-        self.assertEqual(self.read("etc/smtp2go/domains"), "example.com\n")
+        self.assertEqual(self.senders(), ["example.com"])
         self.assertEqual(self.read("etc/smtp2go/managed"), "example.com\n")
         entry = self.status()["domains"]["example.com"]
         self.assertTrue(entry["verified"])
@@ -298,7 +304,7 @@ class Smtp2goTest(unittest.TestCase):
         self.assertFalse(entry["verified"])
         self.assertIn("somewhere.else", entry["note"])
         self.assertNotIn("em1\t14400\tIN\tCNAME\treturn.smtp2go.net.", self.read("var/named/example.com.db"))
-        self.assertEqual(self.read("etc/smtp2go/domains"), "")
+        self.assertEqual(self.senders(), [])
 
     def test_domain_without_local_zone_keeps_records_for_user(self):
         self.run_script("add", "remote.net")
@@ -319,21 +325,34 @@ class Smtp2goTest(unittest.TestCase):
         self.domains("example.com", "other.org")
         (self.root / "etc/virtual/domains").write_text("example.com\nother.org\nnozone.dk\n")
         self.run_script("add", "all")
-        self.assertEqual(self.read("etc/smtp2go/domains"), "example.com\nother.org\n")
+        self.assertEqual(self.senders(), ["example.com", "other.org"])
 
     def test_sync_picks_up_domains_verified_elsewhere(self):
         # A billing system (HostModuleCS) approved it; the plugin only reads it.
         self.api_state("billing.dk", rpath_verified=True, dkim_verified=True)
         self.api_state("waiting.dk")
         self.run_script("sync")
-        self.assertEqual(self.read("etc/smtp2go/domains"), "billing.dk\n")
+        self.assertEqual(self.senders(), ["billing.dk"])
         self.assertEqual(self.api_log(), ["/domain/view"])
         self.assertFalse(self.status()["domains"]["billing.dk"]["managed"])
+
+    def test_subdomains_of_verified_domains_are_relayed(self):
+        # The server's own hostname (host.billing.dk) sends system mail.
+        self.api_state("billing.dk", rpath_verified=True, dkim_verified=True)
+        self.run_script("sync")
+        self.assertEqual(self.read("etc/smtp2go/domains"), "billing.dk\n*.billing.dk\n")
+        self.assertTrue(self.status()["settings"]["subdomains"])
+
+    def test_subdomains_can_be_turned_off(self):
+        self.settings(SUBDOMAINS="no")
+        self.api_state("billing.dk", rpath_verified=True, dkim_verified=True)
+        self.run_script("sync")
+        self.assertEqual(self.read("etc/smtp2go/domains"), "billing.dk\n")
 
     def test_sync_with_auto_domains_approves_local_domains(self):
         self.settings(auto="yes")
         self.run_script("sync")
-        self.assertEqual(self.read("etc/smtp2go/domains"), "example.com\nother.org\n")
+        self.assertEqual(self.senders(), ["example.com", "other.org"])
         self.assertTrue(self.status()["settings"]["auto_domains"])
 
     def test_sync_does_not_verify_again_too_soon(self):
@@ -351,7 +370,7 @@ class Smtp2goTest(unittest.TestCase):
         self.settings(API_KEY="wrong")
         result = self.run_script("sync", ok=False)
         self.assertIn("Invalid API key", result.stderr)
-        self.assertEqual(self.read("etc/smtp2go/domains"), "billing.dk\n")
+        self.assertEqual(self.senders(), ["billing.dk"])
         self.assertIn("Invalid API key", self.status()["error"])
 
     def test_forget(self):

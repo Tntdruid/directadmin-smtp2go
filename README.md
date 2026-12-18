@@ -6,7 +6,10 @@ A DirectAdmin plugin that sends the server's outgoing mail through
 - **Smarthost.** Exim sends mail through SMTP2GO when the sender's domain is
   verified there. SMTP2GO refuses other senders, so mail from any other
   domain is delivered directly, as are forwarded mail and bounces. Nothing
-  breaks for a domain that is not set up yet.
+  breaks for a domain that is not set up yet. Subdomains of a verified
+  domain count too (`SUBDOMAINS=yes`), so system mail from the server's
+  hostname, such as `root@host.example.com`, goes through SMTP2GO when
+  `example.com` is verified.
 - **Sender domains.** `scripts/smtp2go add example.com` adds the domain at
   SMTP2GO, puts its DKIM and return-path CNAME records in the local DNS zone
   and verifies it. `AUTO_DOMAINS=yes` does this for every domain on the
@@ -83,7 +86,7 @@ otherwise disables.
 | File | Purpose |
 |---|---|
 | `/etc/smtp2go/smtp2go.conf` | Settings, root only (0600). |
-| `/etc/smtp2go/domains` | Verified sender domains, one per line. Exim's router looks the sender's domain up here, so a change applies right away without restarting Exim. |
+| `/etc/smtp2go/domains` | Verified sender domains, one per line, each followed by `*.domain` when `SUBDOMAINS=yes`. Exim's router looks the sender's domain up here with `partial-lsearch`, so a change applies right away without restarting Exim. |
 | `/etc/smtp2go/managed` | Domains given to `add`. |
 | `/etc/smtp2go/status.json` | Status for the panel pages. Holds no secrets. |
 | `/etc/exim.routers.pre.conf` | `smtp2go_route`: remote recipients, sender domain in the list, not forwarded. |

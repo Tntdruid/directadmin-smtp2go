@@ -19,3 +19,8 @@ API_KEY=
 # no:  only the domains given to "scripts/smtp2go add", plus the ones
 #      verified at SMTP2GO in another way (by hand, or by a billing system).
 AUTO_DOMAINS=no
+
+# yes: mail from a subdomain of a verified domain, such as the server's
+#      hostname (root@host.example.com), goes through SMTP2GO too.
+# no:  only the verified domains themselves.
+SUBDOMAINS=yes

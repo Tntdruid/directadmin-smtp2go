@@ -73,6 +73,7 @@ function config(): array
         'SMTP_HOST' => 'mail.smtp2go.com',
         'SMTP_PORT' => '2525',
         'AUTO_DOMAINS' => 'no',
+        'SUBDOMAINS' => 'yes',
     ];
     if (!is_file(CONF)) {
         fail(CONF . ' not found. Run scripts/install.sh first.');
@@ -95,9 +96,14 @@ function config(): array
     return $settings;
 }
 
+function enabled(string $value): bool
+{
+    return in_array(strtolower($value), ['yes', 'true', '1', 'on'], true);
+}
+
 function auto_domains(array $settings): bool
 {
-    return in_array(strtolower($settings['AUTO_DOMAINS']), ['yes', 'true', '1', 'on'], true);
+    return enabled($settings['AUTO_DOMAINS']);
 }
 
 function valid_domain(string $domain): bool
@@ -146,6 +152,21 @@ function write_list(string $file, array $list): void
     write_file($file, $list === [] ? '' : implode("\n", $list) . "\n", 0644);
 }
 
+/**
+ * The list Exim reads. With subdomains, "*.example.com" follows each domain,
+ * so the router's partial-lsearch also matches host.example.com, such as the
+ * server's own hostname in system mail.
+ */
+function write_senders(array $domains, bool $subdomains): void
+{
+    sort($domains);
+    $lines = '';
+    foreach (array_unique($domains) as $domain) {
+        $lines .= $domain . "\n" . ($subdomains ? "*.$domain\n" : '');
+    }
+    write_file(DOMAINS_FILE, $lines, 0644);
+}
+
 function load_status(): array
 {
     $status = is_file(STATUS_FILE) ? json_decode((string) file_get_contents(STATUS_FILE), true) : null;
@@ -167,6 +188,7 @@ function settings_summary(array $settings): array
         'host' => $settings['SMTP_HOST'],
         'port' => (int) $settings['SMTP_PORT'],
         'auto_domains' => auto_domains($settings),
+        'subdomains' => enabled($settings['SUBDOMAINS']),
     ];
 }
 
@@ -426,7 +448,7 @@ function sync(array $settings, array $only = []): int
 
     $status['domains'] = $domains;
     save_status($status);
-    write_list(DOMAINS_FILE, array_keys(array_filter($domains, static fn(array $d): bool => $d['verified'])));
+    write_senders(array_keys(array_filter($domains, static fn(array $d): bool => $d['verified'])), enabled($settings['SUBDOMAINS']));
     return 0;
 }
 
@@ -463,12 +485,13 @@ function exim_files(array $settings): array
     return [
         'router' => [0644, <<<EXIM
             $MARKER
-            # Mail from a domain in $list goes through SMTP2GO, which refuses other
-            # senders. Forwarded mail and bounces are delivered directly.
+            # Mail from a domain in $list (or, with "*.domain" lines, a
+            # subdomain of one) goes through SMTP2GO, which refuses other senders.
+            # Forwarded mail and bounces are delivered directly.
             smtp2go_route:
               driver = manualroute
               domains = ! +local_domains
-              condition = \${if and{{!eq{\$sender_address}{}}{eq{\$domain}{\$original_domain}}{exists{{$list}}}{!eq{\${lookup{\${lc:\${domain:\$sender_address}}}lsearch{{$list}}{yes}}}{}}}}
+              condition = \${if and{{!eq{\$sender_address}{}}{eq{\$domain}{\$original_domain}}{exists{{$list}}}{!eq{\${lookup{\${lc:\${domain:\$sender_address}}}partial-lsearch{{$list}}{yes}}}{}}}}
               # DirectAdmin's per-user sending limits, as on its own routers.
               condition = "\${perl{check_limits}}"
               ignore_target_hosts = 127.0.0.0/8
