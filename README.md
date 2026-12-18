@@ -39,8 +39,15 @@ its own signature.
    `smtp2go.tar.gz` from the [latest release](https://github.com/Tntdruid/directadmin-smtp2go/releases/latest).
    The plugin manager runs `scripts/install.sh`, which creates
    `/etc/smtp2go/smtp2go.conf` (root only) and a cron job. To install by
-   hand, unpack the tarball in `/usr/local/directadmin/plugins/smtp2go` and
-   run `sh scripts/install.sh` as root.
+   hand, as root:
+
+   ```sh
+   git clone https://github.com/Tntdruid/directadmin-smtp2go.git /usr/local/directadmin/plugins/smtp2go
+   sh /usr/local/directadmin/plugins/smtp2go/scripts/install.sh
+   ```
+
+   The directory must be called `smtp2go`: DirectAdmin finds a plugin by its
+   directory name, and any other name gives "page not found".
 2. Fill in `/etc/smtp2go/smtp2go.conf`: `SMTP_USERNAME`, `SMTP_PASSWORD` and
    `API_KEY`. See `config/smtp2go.conf.example`.
 3. As root, in the plugin directory:
@@ -64,7 +71,8 @@ otherwise disables.
 | Command | What it does |
 |---|---|
 | `smarthost [--dry-run]` | Writes the Exim router, transport and authenticator, checks them with `exim -bV` and restarts Exim. If Exim rejects them, the old files come back. Run it again after changing the SMTP login, host or port. |
-| `smarthost --remove` | Takes the Exim files out again: all mail is delivered directly. |
+| `smarthost --replace` | The same, when a smarthost was already set up by hand (for example from DirectAdmin's smarthost guide). Those files are kept as `*.before-smtp2go`. |
+| `smarthost --remove` | Takes the Exim files out again: all mail is delivered directly, or through the smarthost that `--replace` set aside, which comes back. |
 | `add <domain>... \| all` | Approves domains at SMTP2GO and adds their DNS records. `all` means every domain whose DNS zone is on this server. |
 | `forget <domain>...` | Stops approving the domains. Their DNS records and SMTP2GO entries are left alone. |
 | `sync` | Refreshes the verified domains from SMTP2GO and works on the managed ones. Cron runs it every 15 minutes. |
@@ -83,9 +91,26 @@ otherwise disables.
 | `/etc/exim.authenticators.post.conf` | `smtp2go_login`: the SMTP login (0600, hidden from `exim -bP`). |
 | `/etc/cron.d/smtp2go` | Runs `sync` every 15 minutes. |
 
-The plugin only touches Exim files whose first line is its own marker. If
-one of them already exists with something else in it, `smarthost` stops and
-tells you; merge the output of `smarthost --dry-run` into it by hand.
+The plugin only touches Exim files whose first line is its own marker, or
+that are empty. If one of them holds something else, `smarthost` stops and
+tells you. `--replace` sets such files aside and `--remove` restores them;
+or merge the output of `smarthost --dry-run` into them by hand.
+
+### Moving from a smarthost set up by hand
+
+DirectAdmin's smarthost guide sends all mail through SMTP2GO, forwarded mail
+included (with SRS). This plugin sends only mail from verified domains and
+delivers the rest directly, so a domain that is not verified yet keeps
+working. To switch:
+
+1. Put the SMTP login in `/etc/smtp2go/smtp2go.conf`. Use the host you
+   already use, for example `SMTP_HOST=mail-eu.smtp2go.com`.
+2. `scripts/smtp2go sync` and check that `status` lists your domains as
+   verified.
+3. `scripts/smtp2go smarthost --replace`.
+
+DirectAdmin's per-user sending limits (`check_limits`) apply to relayed mail
+as they do to mail delivered directly.
 
 The Exim files live outside `exim.conf`, so they survive
 `da build exim_conf`. Check the admin page after Exim updates anyway.

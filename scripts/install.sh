@@ -12,6 +12,14 @@ PLUGIN_DIR=$(cd "$(dirname "$0")/.." && pwd)
 CONF_DIR=/etc/smtp2go
 CRON=/etc/cron.d/smtp2go
 
+# DirectAdmin finds a plugin by its directory name, and the menu links point
+# to /CMD_PLUGINS_ADMIN/smtp2go: any other name gives "page not found".
+if [ "$(basename "$PLUGIN_DIR")" != smtp2go ]; then
+    echo "Error: the plugin must be in $(dirname "$PLUGIN_DIR")/smtp2go, not $PLUGIN_DIR." >&2
+    echo "       mv '$PLUGIN_DIR' '$(dirname "$PLUGIN_DIR")/smtp2go' and run this again." >&2
+    exit 1
+fi
+
 echo "==> Setting permissions"
 chmod 755 "$PLUGIN_DIR/admin/index.html" "$PLUGIN_DIR/user/index.html" "$PLUGIN_DIR/scripts/"*.sh "$PLUGIN_DIR/scripts/smtp2go"
 chmod 644 "$PLUGIN_DIR/scripts/smtp2go.php" "$PLUGIN_DIR/"*.php "$PLUGIN_DIR/lang/"*.php "$PLUGIN_DIR/hooks/"*.html "$PLUGIN_DIR/images/"*.svg

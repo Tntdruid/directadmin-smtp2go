@@ -33,7 +33,7 @@ return array(
     'hint_api'              => 'Setzen Sie API_KEY in /etc/smtp2go/smtp2go.conf und führen Sie scripts/smtp2go sync aus.',
     'hint_login'            => 'Setzen Sie SMTP_USERNAME und SMTP_PASSWORD in /etc/smtp2go/smtp2go.conf und führen Sie scripts/smtp2go smarthost aus.',
     'hint_router_missing'   => 'Führen Sie scripts/smtp2go smarthost als root aus.',
-    'hint_router_foreign'   => 'Die Datei stammt nicht von diesem Plugin. Führen Sie sie von Hand zusammen (siehe scripts/smtp2go smarthost --dry-run).',
+    'hint_router_foreign'   => 'Hier ist bereits ein anderer Smarthost eingerichtet, etwa von Hand. scripts/smtp2go smarthost --replace legt ihn beiseite und übernimmt; --remove stellt ihn wieder her.',
     'hint_unreadable'       => 'Das Panel kann diese Datei nicht lesen und sie daher nicht prüfen.',
     'hint_sync_never'       => 'Führen Sie scripts/smtp2go sync als root aus. Danach läuft es per Cron alle 15 Minuten.',
     'hint_sync_old'         => 'Der Cron-Job lief seit über einer Stunde nicht. Prüfen Sie /etc/cron.d/smtp2go.',

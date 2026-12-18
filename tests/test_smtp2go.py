@@ -148,6 +148,9 @@ class Smtp2goTest(unittest.TestCase):
         domains_file = (self.root / "etc/smtp2go/domains").as_posix()
         self.assertIn("smtp2go_route:", router)
         self.assertIn("route_list = * mail.smtp2go.com", router)
+        # DirectAdmin's sending limits still apply to relayed mail.
+        self.assertIn('condition = "${perl{check_limits}}"', router)
+        self.assertIn("helo_data = ${if exists{/etc/virtual/helo_data}", transport)
         self.assertIn("domains = ! +local_domains", router)
         self.assertIn("{eq{$domain}{$original_domain}}", router)
         self.assertIn(f"{{exists{{{domains_file}}}}}", router)
@@ -188,9 +191,49 @@ class Smtp2goTest(unittest.TestCase):
         result = self.run_script("smarthost", ok=False)
         self.assertIn("not managed by this plugin", result.stderr)
         self.assertEqual(self.read("etc/exim.routers.pre.conf"), "my_router:\n  driver = manualroute\n")
+        self.assertIn("--replace", result.stderr)
         self.assertIsNone(self.read("etc/exim.transports.pre.conf"))
-        self.run_script("smarthost", "--remove", ok=False)
-        self.assertIsNotNone(self.read("etc/exim.routers.pre.conf"))
+        self.run_script("smarthost", "--remove")
+        self.assertEqual(self.read("etc/exim.routers.pre.conf"), "my_router:\n  driver = manualroute\n")
+
+    def test_replace_sets_hand_made_smarthost_aside_and_remove_restores_it(self):
+        # DirectAdmin's own smarthost guide writes these files by hand.
+        router = "smart_route:\n  driver = manualroute\n  route_list = * mail-eu.smtp2go.com\n"
+        auth = "auth_login:\n  driver = plaintext\n"
+        (self.root / "etc/exim.routers.pre.conf").write_text(router)
+        (self.root / "etc/exim.authenticators.post.conf").write_text(auth)
+        result = self.run_script("smarthost", "--replace")
+        self.assertIn("Set aside", result.stdout)
+        self.assertEqual(self.read("etc/exim.routers.pre.conf.before-smtp2go"), router)
+        self.assertEqual(self.read("etc/exim.authenticators.post.conf.before-smtp2go"), auth)
+        self.assertIn("smtp2go_route:", self.read("etc/exim.routers.pre.conf"))
+        self.run_script("smarthost")  # ours now: no --replace needed
+        self.run_script("smarthost", "--remove")
+        self.assertEqual(self.read("etc/exim.routers.pre.conf"), router)
+        self.assertEqual(self.read("etc/exim.authenticators.post.conf"), auth)
+        self.assertIsNone(self.read("etc/exim.transports.pre.conf"))
+        self.assertIsNone(self.read("etc/exim.routers.pre.conf.before-smtp2go"))
+
+    def test_replace_keeps_hand_made_smarthost_when_exim_rejects(self):
+        router = "smart_route:\n  driver = manualroute\n"
+        (self.root / "etc/exim.routers.pre.conf").write_text(router)
+        (self.root / "exim-broken").touch()
+        self.run_script("smarthost", "--replace", ok=False)
+        self.assertEqual(self.read("etc/exim.routers.pre.conf"), router)
+        self.assertIsNone(self.read("etc/exim.routers.pre.conf.before-smtp2go"))
+
+    def test_smarthost_takes_over_empty_files(self):
+        # CustomBuild can leave empty or comment-only include files behind.
+        (self.root / "etc/exim.routers.pre.conf").write_text("")
+        (self.root / "etc/exim.transports.pre.conf").write_text("# nothing here\n\n")
+        self.run_script("smarthost")
+        self.assertIn("smtp2go_route:", self.read("etc/exim.routers.pre.conf"))
+        self.assertIn("smtp2go_relay:", self.read("etc/exim.transports.pre.conf"))
+
+    def test_remove_leaves_files_that_are_not_ours(self):
+        (self.root / "etc/exim.routers.pre.conf").write_text("# empty\n")
+        self.run_script("smarthost", "--remove")
+        self.assertEqual(self.read("etc/exim.routers.pre.conf"), "# empty\n")
 
     def test_smarthost_needs_includes_in_exim_conf(self):
         (self.root / "etc/exim.conf").write_text("# old exim.conf\n")
@@ -331,6 +374,17 @@ class ShellScriptsTest(unittest.TestCase):
     def test_syntax(self):
         for script in ("scripts/install.sh", "scripts/uninstall.sh", "scripts/smtp2go"):
             subprocess.run(["sh", "-n", str(ROOT / script)], check=True)
+
+    def test_install_refuses_wrong_directory_name(self):
+        # A plain "git clone" names the directory after the repository, and
+        # DirectAdmin then shows "page not found" for /CMD_PLUGINS_ADMIN/smtp2go.
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "directadmin-smtp2go/scripts").mkdir(parents=True)
+        shutil.copy(ROOT / "scripts/install.sh", tmp / "directadmin-smtp2go/scripts")
+        result = subprocess.run(["sh", "directadmin-smtp2go/scripts/install.sh"], capture_output=True, text=True, cwd=tmp)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("/smtp2go", result.stderr)
 
 
 class PhpLintTest(unittest.TestCase):

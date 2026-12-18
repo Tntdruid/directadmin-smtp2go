@@ -30,11 +30,15 @@ function smtp2go_router_state(): string
     if (!@is_file(SMTP2GO_ROUTER_FILE)) {
         return 'missing';
     }
-    $content = @file_get_contents(SMTP2GO_ROUTER_FILE, false, null, 0, 200);
+    $content = @file_get_contents(SMTP2GO_ROUTER_FILE, false, null, 0, 65536);
     if (!is_string($content)) {
         return 'unreadable';
     }
-    return strpos($content, SMTP2GO_MARKER) === 0 ? 'ok' : 'foreign';
+    if (strpos($content, SMTP2GO_MARKER) === 0) {
+        return 'ok';
+    }
+    // Only blank lines and comments: not set up yet, and free to use.
+    return preg_match('/^\s*(#[^\n]*\s*)*$/', $content) ? 'missing' : 'foreign';
 }
 
 /** GET request to the local DirectAdmin API with the user's own session. Returns a list of strings or null. */

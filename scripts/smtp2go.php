@@ -3,7 +3,8 @@
  * SMTP2GO relay for DirectAdmin. Run as root through the wrapper next to it:
  *
  *   scripts/smtp2go smarthost [--dry-run]   send mail from verified domains through SMTP2GO
- *   scripts/smtp2go smarthost --remove      deliver all mail directly again
+ *   scripts/smtp2go smarthost --replace     the same, setting aside a smarthost set up by hand
+ *   scripts/smtp2go smarthost --remove      deliver all mail directly again (and restore that one)
  *   scripts/smtp2go add <domain>... | all   approve domains at SMTP2GO and add their DNS records
  *   scripts/smtp2go forget <domain>...      stop approving them (SMTP2GO and DNS are left alone)
  *   scripts/smtp2go sync                    refresh the verified domains (cron does this)
@@ -468,6 +469,8 @@ function exim_files(array $settings): array
               driver = manualroute
               domains = ! +local_domains
               condition = \${if and{{!eq{\$sender_address}{}}{eq{\$domain}{\$original_domain}}{exists{{$list}}}{!eq{\${lookup{\${lc:\${domain:\$sender_address}}}lsearch{{$list}}{yes}}}{}}}}
+              # DirectAdmin's per-user sending limits, as on its own routers.
+              condition = "\${perl{check_limits}}"
               ignore_target_hosts = 127.0.0.0/8
               transport = smtp2go_relay
               route_list = * $host
@@ -482,6 +485,10 @@ function exim_files(array $settings): array
               hosts_require_auth = *
               hosts_require_tls = *
               message_linelength_limit = 52428800
+              interface = <; \${if exists{/etc/virtual/domainips}{\${lookup{\$sender_address_domain}lsearch*{/etc/virtual/domainips}}}}
+              helo_data = \${if exists{/etc/virtual/helo_data}{\${lookup{\$sending_ip_address}iplsearch{/etc/virtual/helo_data}{\$value}{\$primary_hostname}}}{\$primary_hostname}}
+              hosts_try_chunking =
+              hosts_try_fastopen =
             .include_if_exists /etc/exim.dkim.conf
 
             EXIM],
@@ -507,12 +514,38 @@ function ours(string $file): bool
     return $first === MARKER;
 }
 
-/** Refuses to touch an Exim file someone else wrote, and checks exim.conf reads ours. */
-function check_exim_files(): void
+/** True for a file with nothing in it but blank lines and comments, as CustomBuild may leave them. */
+function unused(string $file): bool
 {
-    $foreign = array_filter(EXIM_FILES, static fn(string $f): bool => is_file($f) && !ours($f));
-    if ($foreign !== []) {
-        fail(implode(', ', $foreign) . ' already exist and are not managed by this plugin. See what to merge with "scripts/smtp2go smarthost --dry-run", or move them away.');
+    foreach ((array) @file($file, FILE_IGNORE_NEW_LINES) as $line) {
+        $line = trim((string) $line);
+        if ($line !== '' && $line[0] !== '#') {
+            return false;
+        }
+    }
+    return true;
+}
+
+const BACKUP_SUFFIX = '.before-smtp2go';
+
+/** Exim files someone else wrote, such as a smarthost set up by hand. */
+function foreign_exim_files(): array
+{
+    return array_filter(EXIM_FILES, static fn(string $f): bool => is_file($f) && !ours($f) && !unused($f));
+}
+
+/** Refuses to touch an Exim file someone else wrote, unless asked to set it aside. */
+function check_exim_files(bool $replace): void
+{
+    $foreign = foreign_exim_files();
+    if ($foreign !== [] && !$replace) {
+        fail(implode(', ', $foreign) . ' already exist and are not managed by this plugin, for example a smarthost set up by hand. '
+            . 'Run "scripts/smtp2go smarthost --replace" to set them aside (as *' . BACKUP_SUFFIX . ', restored by --remove), or merge "--dry-run" into them by hand.');
+    }
+    foreach ($foreign as $file) {
+        if (file_exists($file . BACKUP_SUFFIX)) {
+            fail("$file" . BACKUP_SUFFIX . ' already exists. Move it away first.');
+        }
     }
 }
 
@@ -564,18 +597,29 @@ function apply_exim(array $wanted): bool
     return true;
 }
 
-function smarthost(array $settings, bool $remove, bool $dryRun): int
+function smarthost(array $settings, bool $remove, bool $dryRun, bool $replace = false): int
 {
-    if (!$dryRun) {
-        check_exim_files();
-    }
     if ($remove) {
-        $wanted = array_map(static fn(): ?array => null, EXIM_FILES);
+        // Ours go; files set aside by --replace come back; anything else stays.
+        $wanted = [];
+        foreach (EXIM_FILES as $part => $file) {
+            if (is_file($file . BACKUP_SUFFIX)) {
+                $wanted[$part] = [fileperms($file . BACKUP_SUFFIX) & 0777, (string) file_get_contents($file . BACKUP_SUFFIX)];
+            } elseif (ours($file)) {
+                $wanted[$part] = null;
+            }
+        }
         if ($dryRun) {
-            say('Would remove: ' . implode(', ', array_filter(EXIM_FILES, 'is_file')));
+            foreach ($wanted as $part => $file) {
+                say(($file === null ? 'Would remove ' : 'Would restore ') . EXIM_FILES[$part]);
+            }
             return 0;
         }
-        say(apply_exim($wanted) ? 'Smarthost removed; Exim restarted. All mail is delivered directly.' : 'Smarthost was not set up.');
+        $changed = apply_exim($wanted);
+        foreach (array_keys($wanted) as $part) {
+            @unlink(EXIM_FILES[$part] . BACKUP_SUFFIX);
+        }
+        say($changed ? 'Smarthost removed; Exim restarted.' : 'Smarthost was not set up.');
         $status = load_status();
         $status['smarthost'] = false;
         save_status($status);
@@ -591,7 +635,24 @@ function smarthost(array $settings, bool $remove, bool $dryRun): int
         }
         return 0;
     }
-    say(apply_exim($files) ? 'Smarthost set up; Exim restarted.' : 'Smarthost is already up to date.');
+    check_exim_files($replace);
+    $backups = [];
+    foreach (foreign_exim_files() as $file) {
+        copy($file, $file . BACKUP_SUFFIX);
+        chmod($file . BACKUP_SUFFIX, fileperms($file) & 0777);
+        $backups[] = $file . BACKUP_SUFFIX;
+    }
+    try {
+        $changed = apply_exim($files);
+    } catch (Failure $failure) {
+        // apply_exim put the old files back, so the copies are not needed.
+        array_map('unlink', $backups);
+        throw $failure;
+    }
+    foreach ($backups as $backup) {
+        say('Set aside: ' . $backup);
+    }
+    say($changed ? 'Smarthost set up; Exim restarted.' : 'Smarthost is already up to date.');
     $status = load_status();
     $status['smarthost'] = true;
     $status['settings'] = settings_summary($settings);
@@ -649,7 +710,7 @@ function main(array $argv): int
         case 'status':
             return show_status();
         case 'smarthost':
-            return smarthost(config(), in_array('--remove', $flags, true), in_array('--dry-run', $flags, true));
+            return smarthost(config(), in_array('--remove', $flags, true), in_array('--dry-run', $flags, true), in_array('--replace', $flags, true));
         case 'sync':
             return sync(config());
         case 'add':
