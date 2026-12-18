@@ -1,0 +1,69 @@
+#!/usr/local/bin/php
+<?php
+require_once __DIR__ . '/../lang.php';
+require_once __DIR__ . '/../status.php';
+$strings = smtp2go_language();
+$escape = static function (string $value): string {
+    return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+};
+$status = smtp2go_status();
+// null: the list could not be read.
+$domains = smtp2go_da_list('CMD_API_SHOW_DOMAINS', array());
+if ($domains !== null) {
+    sort($domains);
+}
+$relay_on = $status !== null && !empty($status['smarthost']);
+$badges = array('verified' => 'ok', 'pending' => 'warn', 'none' => 'none');
+?>
+<?php require __DIR__ . '/../theme.php'; ?>
+<div class="sg-page">
+  <h2><?= $escape($strings['title']) ?></h2>
+  <p><?= $escape($strings['intro']) ?></p>
+
+<?php if (!$relay_on): ?>
+  <p class="sg-hint" role="status"><?= $escape($strings['relay_off']) ?></p>
+<?php elseif ($domains === null): ?>
+  <p class="sg-hint" role="status"><?= $escape($strings['list_failed']) ?></p>
+<?php elseif ($domains === array()): ?>
+  <p class="sg-hint" role="status"><?= $escape($strings['no_domains']) ?></p>
+<?php else: ?>
+  <table>
+<?php foreach ($domains as $domain): ?>
+<?php $state = smtp2go_domain_state($status, $domain); ?>
+    <tr>
+      <td><?= $escape($domain) ?></td>
+      <td class="sg-state"><span class="sg-badge sg-<?= $badges[$state] ?>"><?= $escape($strings['state_' . $state]) ?></span></td>
+      <td class="sg-muted"><?= $state === 'none' ? $escape($strings['none_text']) : '' ?></td>
+    </tr>
+<?php endforeach; ?>
+  </table>
+
+<?php foreach ($domains as $domain): ?>
+<?php
+    $entry = $status['domains'][strtolower($domain)] ?? null;
+    if (!is_array($entry) || !empty($entry['verified']) || empty($entry['records'])) {
+        continue;
+    }
+?>
+  <h3><?= $escape($domain) ?></h3>
+  <p><?= $escape($strings['pending_text']) ?></p>
+  <table>
+    <tr>
+      <td><?= $escape($strings['type']) ?></td>
+      <td><b><?= $escape($strings['name']) ?></b></td>
+      <td><b><?= $escape($strings['value']) ?></b></td>
+    </tr>
+<?php foreach ($entry['records'] as $record): ?>
+    <tr>
+      <td><?= $escape((string) $record['type']) ?></td>
+      <td><code><?= $escape($record['name'] . '.' . strtolower($domain)) ?></code></td>
+      <td><code><?= $escape((string) $record['value']) ?></code></td>
+    </tr>
+<?php endforeach; ?>
+  </table>
+<?php if (!empty($entry['note'])): ?>
+  <p class="sg-muted"><?= $escape((string) $entry['note']) ?></p>
+<?php endif; ?>
+<?php endforeach; ?>
+<?php endif; ?>
+</div>

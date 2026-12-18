@@ -1,0 +1,88 @@
+#!/usr/local/bin/php
+<?php
+require_once __DIR__ . '/../lang.php';
+require_once __DIR__ . '/../status.php';
+$strings = smtp2go_language();
+$escape = static function (string $value): string {
+    return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+};
+$status = smtp2go_status();
+$settings = $status['settings'] ?? array();
+$scripts = dirname(__DIR__) . '/scripts/smtp2go';
+
+// Each entry: label key, detail, status ('ok', 'fail', 'warn'), hint key.
+$checks = array();
+$checks[] = array('check_conf', SMTP2GO_CONF_FILE, @is_file(SMTP2GO_CONF_FILE) ? 'ok' : 'fail', 'hint_conf');
+$checks[] = array('check_api', '', !empty($settings['api_key']) ? 'ok' : 'fail', 'hint_api');
+$checks[] = array('check_login', '', !empty($settings['smtp_login']) ? 'ok' : 'fail', 'hint_login');
+$router = smtp2go_router_state();
+$router_map = array('ok' => array('ok', ''), 'missing' => array('fail', 'hint_router_missing'), 'foreign' => array('fail', 'hint_router_foreign'), 'unreadable' => array('warn', 'hint_unreadable'));
+$host = !empty($settings['host']) ? $settings['host'] . ':' . (int) ($settings['port'] ?? 0) : SMTP2GO_ROUTER_FILE;
+$checks[] = array('check_router', $host, $router_map[$router][0], $router_map[$router][1]);
+$updated = (int) ($status['updated'] ?? 0);
+if ($updated === 0) {
+    $checks[] = array('check_sync', $strings['never'], 'fail', 'hint_sync_never');
+} elseif (!empty($status['error'])) {
+    $checks[] = array('check_sync', date('Y-m-d H:i', $updated) . ': ' . $status['error'], 'fail', '');
+} else {
+    $checks[] = array('check_sync', date('Y-m-d H:i', $updated), time() - $updated > 3600 ? 'warn' : 'ok', 'hint_sync_old');
+}
+?>
+<?php require __DIR__ . '/../theme.php'; ?>
+<div class="sg-page sg-admin">
+  <h2><?= $escape($strings['admin_title']) ?></h2>
+  <p><?= $strings['admin_intro'] ?></p>
+
+  <h3><?= $escape($strings['admin_checks']) ?></h3>
+  <table>
+<?php foreach ($checks as [$label, $detail, $state, $hint]): ?>
+    <tr>
+      <td><?= $escape($strings[$label]) ?></td>
+      <td class="sg-state"><span class="sg-badge sg-<?= $state ?>"><?= $escape($strings['check_' . $state]) ?></span></td>
+      <td>
+<?php if ($detail !== ''): ?>
+        <code><?= $escape($detail) ?></code>
+<?php endif; ?>
+<?php if ($state !== 'ok' && $hint !== ''): ?>
+        <div class="sg-muted"><?= $escape($strings[$hint]) ?></div>
+<?php endif; ?>
+      </td>
+    </tr>
+<?php endforeach; ?>
+  </table>
+<?php if ($status !== null): ?>
+  <p class="sg-muted"><?= $escape($strings[!empty($settings['auto_domains']) ? 'auto_on' : 'auto_off']) ?></p>
+<?php endif; ?>
+
+  <h3><?= $escape($strings['admin_domains']) ?></h3>
+<?php if ($status === null || $status['domains'] === array()): ?>
+  <p class="sg-muted"><?= $escape($strings['admin_no_domains']) ?></p>
+<?php else: ?>
+  <table>
+    <tr>
+      <td><?= $escape($strings['domain']) ?></td>
+      <td class="sg-state"><?= $escape($strings['state']) ?></td>
+      <td class="sg-muted"><b><?= $escape($strings['local']) ?></b></td>
+      <td class="sg-muted"><b><?= $escape($strings['note']) ?></b></td>
+    </tr>
+<?php foreach ($status['domains'] as $domain => $entry): ?>
+    <tr>
+      <td><?= $escape((string) $domain) ?></td>
+      <td class="sg-state"><span class="sg-badge sg-<?= !empty($entry['verified']) ? 'ok' : 'warn' ?>"><?= $escape($strings[!empty($entry['verified']) ? 'state_verified' : 'state_pending']) ?></span></td>
+      <td><?= $escape($strings[!empty($entry['local']) ? 'yes' : 'no']) ?></td>
+      <td><?= $escape((string) ($entry['note'] ?? '')) ?></td>
+    </tr>
+<?php endforeach; ?>
+  </table>
+<?php endif; ?>
+
+  <h3><?= $escape($strings['admin_commands']) ?></h3>
+  <table>
+<?php foreach (array('cmd_smarthost' => 'smarthost', 'cmd_add' => 'add example.com', 'cmd_sync' => 'sync', 'cmd_status' => 'status', 'cmd_remove' => 'smarthost --remove') as $label => $command): ?>
+    <tr>
+      <td><?= $escape($strings[$label]) ?></td>
+      <td><code><?= $escape($scripts . ' ' . $command) ?></code></td>
+    </tr>
+<?php endforeach; ?>
+  </table>
+</div>

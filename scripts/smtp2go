@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs smtp2go.php as root with DirectAdmin's PHP. CustomBuild's secure_php
+# disables proc_open, which the script needs to run exim and directadmin, so
+# that setting is lifted for this one command only.
+#
+#   scripts/smtp2go help
+exec /usr/local/bin/php -d disable_functions= -d open_basedir= "$(dirname "$0")/smtp2go.php" "$@"

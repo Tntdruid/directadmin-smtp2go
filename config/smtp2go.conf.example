@@ -1,0 +1,21 @@
+# Settings for the DirectAdmin smtp2go plugin: /etc/smtp2go/smtp2go.conf
+# Only root can read this file. After a change run, as root:
+#   scripts/smtp2go smarthost      (SMTP login, host or port changed)
+#   scripts/smtp2go sync           (API key or AUTO_DOMAINS changed)
+
+# SMTP2GO > Sending > SMTP Users. Mail is relayed with this login.
+SMTP_USERNAME=
+SMTP_PASSWORD=
+
+# mail.smtp2go.com takes 2525, 8025, 587, 80 and 25. Many hosts block 25.
+SMTP_HOST=mail.smtp2go.com
+SMTP_PORT=2525
+
+# SMTP2GO > Settings > API Keys. Needs access to Sender domains
+# (view, add, verify). Used to find the verified domains and to add new ones.
+API_KEY=
+
+# yes: approve every domain on this server that has its DNS zone here.
+# no:  only the domains given to "scripts/smtp2go add", plus the ones
+#      verified at SMTP2GO in another way (by hand, or by a billing system).
+AUTO_DOMAINS=no

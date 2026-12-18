@@ -1,0 +1,51 @@
+# Runs the tests on every push. A tag matching plugin.conf's version, e.g.
+# "v1.0", also builds the tarball DirectAdmin's plugin manager installs (see
+# update_url and version_url in plugin.conf) and publishes a release.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run tests
+        run: |
+          php -m | grep -qx curl || sudo apt-get install -y php-curl
+          python3 tests/test_smtp2go.py
+
+      - name: Check tag matches plugin.conf version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(sed -n 's/^version=//p' plugin.conf)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match plugin.conf version $version" >&2
+            exit 1
+          fi
+          printf '%s' "$version" > version.txt
+          sh .github/release-notes.sh "$version" > /dev/null
+
+      # git archive puts plugin.conf at the tarball root, as DirectAdmin
+      # expects, keeps the executable bits and honours export-ignore.
+      - name: Build tarball
+        if: startsWith(github.ref, 'refs/tags/')
+        run: git -c tar.umask=022 archive --format=tar.gz -o smtp2go.tar.gz HEAD
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat version.txt)
+          sh .github/release-notes.sh "$version" > notes.md
+          gh release create "$GITHUB_REF_NAME" smtp2go.tar.gz version.txt \
+            --title "smtp2go $version" --notes-file notes.md
